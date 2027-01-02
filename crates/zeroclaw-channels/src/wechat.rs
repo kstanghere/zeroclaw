@@ -812,6 +812,13 @@ static CODE_BLOCK_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"```[^\n]*\n?([\s\S]*?)```")
         .expect("static WeChat code-block regex must compile")
 });
+static INLINE_CODE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"`([^`\n]+)`").expect("static WeChat inline-code regex must compile")
+});
+static CODE_PLACEHOLDER_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new("\u{E000}([0-9]+)\u{E001}")
+        .expect("static WeChat code-placeholder regex must compile")
+});
 static IMAGE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"!\[[^\]]*\]\([^)]*\)").expect("static WeChat image regex must compile")
 });
@@ -837,8 +844,19 @@ static TABLE_ROW_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"^\|(.+)\|$").expect("static WeChat table-row regex must compile")
 });
 
+/// Strip Markdown syntax for the `plain` text format. Code blocks and inline
+/// code keep their contents verbatim: they are swapped out for placeholders
+/// before the prose rules run, so `*`, `__`, `# comment` or `- x` inside code
+/// is not treated as formatting.
 fn markdown_to_plain_text(text: &str) -> String {
-    let mut result = CODE_BLOCK_RE.replace_all(text, "$1").into_owned();
+    let mut code_spans: Vec<String> = Vec::new();
+    let mut stash = |caps: &regex::Captures<'_>| {
+        let content = caps.get(1).map_or("", |m| m.as_str()).to_string();
+        code_spans.push(content);
+        format!("\u{E000}{}\u{E001}", code_spans.len() - 1)
+    };
+    let mut result = CODE_BLOCK_RE.replace_all(text, &mut stash).into_owned();
+    result = INLINE_CODE_RE.replace_all(&result, &mut stash).into_owned();
     result = IMAGE_RE.replace_all(&result, "").into_owned();
     result = LINK_RE.replace_all(&result, "$1").into_owned();
 
@@ -868,6 +886,15 @@ fn markdown_to_plain_text(text: &str) -> String {
     result = BLOCKQUOTE_RE.replace_all(&result, "").into_owned();
     result = BULLET_RE.replace_all(&result, "").into_owned();
     result = EMPHASIS_RE.replace_all(&result, "").into_owned();
+    result = CODE_PLACEHOLDER_RE
+        .replace_all(&result, |caps: &regex::Captures<'_>| {
+            caps.get(1)
+                .and_then(|m| m.as_str().parse::<usize>().ok())
+                .and_then(|i| code_spans.get(i))
+                .cloned()
+                .unwrap_or_default()
+        })
+        .into_owned();
 
     while result.contains("\n\n\n") {
         result = result.replace("\n\n\n", "\n\n");
@@ -5213,6 +5240,15 @@ mod tests {
         assert_eq!(
             markdown_to_plain_text(input),
             "Title\nbold link\n\nlet x = 1;"
+        );
+    }
+
+    #[test]
+    fn markdown_to_plain_text_keeps_code_contents() {
+        let input = "Run `__init__` first:\n\n```python\n# set up\nclass A:\n    def __init__(self, *args):\n        self.x = 2 * 3\n```\n\n```sh\n- not a bullet\n> not a quote\n```";
+        assert_eq!(
+            markdown_to_plain_text(input),
+            "Run __init__ first:\n\n# set up\nclass A:\n    def __init__(self, *args):\n        self.x = 2 * 3\n\n- not a bullet\n> not a quote"
         );
     }
 
