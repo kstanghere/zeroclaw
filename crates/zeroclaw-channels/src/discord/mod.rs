@@ -8108,6 +8108,22 @@ mod tests {
     }
 
     #[test]
+    fn parse_attachment_markers_keeps_markdown_links_with_kind_labels() {
+        let input = "Watch [Video: Intro to Rust](https://example.com/intro) or read \
+                     [File: notes.pdf](https://example.com/notes.pdf). [IMAGE:/tmp/a.png]";
+        let (cleaned, attachments) = parse_attachment_markers(input);
+
+        assert_eq!(
+            cleaned,
+            "Watch [Video: Intro to Rust](https://example.com/intro) or read \
+             [File: notes.pdf](https://example.com/notes.pdf)."
+        );
+        assert_eq!(attachments.len(), 1);
+        assert_eq!(attachments[0].kind, DiscordAttachmentKind::Image);
+        assert_eq!(attachments[0].target, "/tmp/a.png");
+    }
+
+    #[test]
     fn split_attachment_markers_follows_inline_attachments() {
         let input = "Report\n[IMAGE:https://example.com/a.png]\n[DOCUMENT:/tmp/a.pdf]";
 

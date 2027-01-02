@@ -60,17 +60,23 @@ pub(crate) fn parse_attachment_markers(message: &str) -> (String, Vec<DiscordAtt
             break;
         };
 
-        let parsed = marker_text.split_once(':').and_then(|(kind, target)| {
-            let kind = DiscordAttachmentKind::from_marker(kind)?;
-            let target = target.trim();
-            if target.is_empty() {
-                return None;
-            }
-            Some(DiscordAttachment {
-                kind,
-                target: target.to_string(),
-            })
-        });
+        // `[Video: Intro](https://...)` is a Markdown masked link whose label
+        // starts with a marker kind, not an attachment marker.
+        let is_link_label = after_close.starts_with('(');
+        let parsed = marker_text
+            .split_once(':')
+            .filter(|_| !is_link_label)
+            .and_then(|(kind, target)| {
+                let kind = DiscordAttachmentKind::from_marker(kind)?;
+                let target = target.trim();
+                if target.is_empty() {
+                    return None;
+                }
+                Some(DiscordAttachment {
+                    kind,
+                    target: target.to_string(),
+                })
+            });
 
         if let Some(attachment) = parsed {
             attachments.push(attachment);
